@@ -1,0 +1,179 @@
+// Servidor: serve a página e gere as mesas. É ele que guarda as cartas; cada jogador só recebe a sua vista.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { randomUUID } = require('crypto');
+const { Server } = require('socket.io');
+const G = require('./game');
+
+const ROOT = path.join(__dirname, '..');
+// Pastas servidas: /three/ = biblioteca 3D (só o que está em node_modules/three), o resto = public/.
+const DIRS = [['/three/', path.join(ROOT, 'node_modules', 'three')], ['/', path.join(ROOT, 'public')]];
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.glb': 'model/gltf-binary',
+};
+const EMPTY_ROOM_MS = 10 * 60 * 1000;
+
+function notFound(res) { res.writeHead(404); res.end('Não encontrado'); }
+
+// Só ficheiros dos tipos acima e dentro das pastas servidas (nada de ../ para fora).
+const server = http.createServer((req, res) => {
+  let url;
+  try { url = decodeURIComponent(req.url.split('?')[0]); } catch { return notFound(res); }
+  if (url === '/') url = '/index.html';
+  const [prefix, dir] = DIRS.find(([p]) => url.startsWith(p));
+  const file = path.resolve(dir, '.' + url.slice(prefix.length - 1));
+  const type = TYPES[path.extname(file)];
+  if (!type || !file.startsWith(dir + path.sep)) return notFound(res);
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return notFound(res);
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+    fs.createReadStream(file).pipe(res);
+  });
+});
+const io = new Server(server);
+
+const rooms = new Map(); // código -> { code, seats: [{ token, name, socket }], game, result, n, timer }
+
+function newCode() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let c;
+  do c = Array.from({ length: 4 }, () => abc[Math.floor(Math.random() * abc.length)]).join('');
+  while (rooms.has(c));
+  return c;
+}
+
+function cleanName(name) {
+  const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 16);
+  if (!n) throw new Error('Escreve o teu nome');
+  return n;
+}
+
+const hostIndex = room => room.seats.findIndex(s => s.socket);
+
+function send(room) {
+  const host = hostIndex(room);
+  room.seats.forEach((s, i) => {
+    if (!s.socket) return;
+    io.to(s.socket).emit('state', {
+      code: room.code, me: i, isHost: i === host,
+      seats: room.seats.map(x => ({ name: x.name, online: !!x.socket })),
+      game: room.game && G.view(room.game, s.token),
+      result: room.result,
+    });
+  });
+}
+
+io.on('connection', socket => {
+  socket.data = {};
+
+  // Cada pedido responde { error } ou o resultado; os erros das regras chegam ao jogador como texto.
+  const on = (ev, fn) => socket.on(ev, (data, ack) => {
+    if (typeof ack !== 'function') ack = () => {};
+    try { ack(fn(data && typeof data === 'object' ? data : {}) || {}); }
+    catch (e) { ack({ error: e.message }); }
+  });
+
+  function mine() {
+    const room = rooms.get(socket.data.code);
+    const i = room ? room.seats.findIndex(s => s.token === socket.data.token) : -1;
+    if (i < 0) throw new Error('Não estás em nenhuma mesa');
+    return { room, i, seat: room.seats[i] };
+  }
+
+  function inGame() {
+    const m = mine();
+    if (!m.room.game) throw new Error('O jogo ainda não começou');
+    return m;
+  }
+
+  function sit(room, token) {
+    leave();
+    socket.data = { code: room.code, token };
+    room.seats.find(s => s.token === token).socket = socket.id;
+    clearTimeout(room.timer);
+    send(room);
+    return { code: room.code, token };
+  }
+
+  function join(room, name) {
+    name = cleanName(name);
+    if (room.game) throw new Error('O jogo já começou nesta mesa');
+    if (room.seats.length >= G.MAX_PLAYERS) throw new Error('A mesa está cheia');
+    if (room.seats.some(s => s.name.toLowerCase() === name.toLowerCase())) throw new Error('Esse nome já está à mesa');
+    const token = randomUUID();
+    room.seats.push({ token, name, socket: null });
+    return sit(room, token);
+  }
+
+  // Quem sai mantém o lugar (pode voltar com o token); as mesas vazias apagam-se ao fim de 10 min.
+  function leave() {
+    const room = rooms.get(socket.data.code);
+    const seat = room && room.seats.find(s => s.token === socket.data.token);
+    socket.data = {};
+    if (!seat || seat.socket !== socket.id) return;
+    seat.socket = null;
+    if (hostIndex(room) < 0) {
+      clearTimeout(room.timer);
+      room.timer = setTimeout(() => { if (hostIndex(room) < 0) rooms.delete(room.code); }, EMPTY_ROOM_MS);
+    }
+    send(room);
+  }
+
+  on('create', ({ name }) => {
+    cleanName(name);
+    const room = { code: newCode(), seats: [], game: null, result: null, n: 0, timer: null };
+    rooms.set(room.code, room);
+    return join(room, name);
+  });
+
+  on('join', ({ code, name }) => {
+    const room = rooms.get(String(code || '').trim().toUpperCase());
+    if (!room) throw new Error('Mesa não encontrada');
+    return join(room, name);
+  });
+
+  on('rejoin', ({ code, token }) => {
+    const room = rooms.get(String(code || ''));
+    if (!room || !room.seats.some(s => s.token === token)) throw new Error('Essa mesa já não existe');
+    return sit(room, token);
+  });
+
+  on('start', () => {
+    const { room, i } = mine();
+    if (i !== hostIndex(room)) throw new Error('Só o anfitrião pode começar');
+    if (room.game) throw new Error('O jogo já começou');
+    const seats = room.seats.filter(s => s.socket); // quem saiu da sala de espera fica de fora
+    room.game = G.newGame(seats.map(s => s.token));
+    room.seats = seats;
+    room.result = null;
+    send(room);
+  });
+
+  on('play', ({ picks }) => {
+    const { room, seat } = inGame();
+    G.play(room.game, seat.token, Array.isArray(picks) ? picks : []);
+    send(room);
+  });
+
+  on('liar', () => {
+    const { room, seat } = inGame();
+    room.result = { ...G.callLiar(room.game, seat.token), n: ++room.n };
+    send(room);
+  });
+
+  on('again', () => {
+    const { room } = inGame();
+    if (room.game.winner == null) throw new Error('O jogo ainda não acabou');
+    room.game = null;
+    room.result = null;
+    room.seats = room.seats.filter(s => s.socket);
+    send(room);
+  });
+
+  socket.on('disconnect', leave);
+});
+
+const PORT = Number(process.env.PORT) || 3000;
+server.listen(PORT, () => console.log(`Taberna dos Mentirosos em http://localhost:${PORT}`));
