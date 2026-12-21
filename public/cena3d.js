@@ -380,6 +380,68 @@ export async function createScene(canvas, hud) {
     computeView(); // volta a deslizar para a vista certa
   }
 
+  // ---------- Desafio: as cartas viram-se em cima da mesa ----------
+  // Face da carta desenhada num canvas; a moldura já diz se a carta estava certa (só se vê depois de virar).
+  function faceTexture({ label, icon, ok, dark }) {
+    const c = Object.assign(document.createElement('canvas'), { width: 128, height: 184 });
+    const x = c.getContext('2d');
+    x.fillStyle = dark ? '#1c1c1c' : '#f5ead2';
+    x.fillRect(0, 0, 128, 184);
+    x.lineWidth = 10;
+    x.strokeStyle = ok ? '#3fae3a' : '#d33a2c';
+    x.strokeRect(5, 5, 118, 174);
+    x.fillStyle = dark ? '#f1f1f1' : '#2a1a0c';
+    x.textAlign = 'center';
+    x.font = '72px serif';
+    x.fillText(icon, 64, 100);
+    x.font = 'bold 20px sans-serif';
+    x.fillText(label, 64, 150);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+  const bigCardGeo = new THREE.BoxGeometry(0.32, 0.01, 0.46);
+  const edgeMat = new THREE.MeshStandardMaterial({ color: 0xeadbb8 });
+
+  // cards = [{ label, icon, ok, dark }]; shout = quem gritou MENTIROSO; verdict = mentiu ou não
+  async function reveal(cards, shout, verdict) {
+    busy = true;
+    roul.hidden = false;
+    drum.hidden = true;
+    fala.textContent = shout;
+    const row = cards.map((cd, k) => {
+      const front = new THREE.MeshBasicMaterial({ map: faceTexture(cd) }); // sem luz: o verde/vermelho não fica laranja do candeeiro
+      const m = new THREE.Mesh(bigCardGeo, [edgeMat, edgeMat, front, backMat, edgeMat, edgeMat]);
+      m.position.set((k - (cards.length - 1) / 2) * 0.42, TABLE_Y + 0.12, -0.1); // atrás da garrafa, para não ficar tapada
+      m.rotation.z = Math.PI; // virada para baixo
+      m.castShadow = true;
+      scene.add(m);
+      return m;
+    });
+    await moveCamera(new THREE.Vector3(0, 2.3, 1.75), new THREE.Vector3(0, TABLE_Y, -0.2), 800);
+    for (const m of row) { // vira uma a uma, pelo relógio (como a roleta)
+      const t0 = performance.now();
+      let over = false;
+      (function flip() {
+        if (over) return;
+        const k = Math.min(1, (performance.now() - t0) / 450);
+        m.rotation.z = Math.PI * (1 - k);
+        m.position.y = TABLE_Y + 0.12 + Math.sin(k * Math.PI) * 0.18;
+        requestAnimationFrame(flip);
+      })();
+      await sleep(450);
+      over = true;
+      m.rotation.z = 0;
+      m.position.y = TABLE_Y + 0.12;
+      await sleep(250);
+    }
+    fala.textContent = verdict;
+    await sleep(1600);
+    for (const m of row) { scene.remove(m); m.material[2].map.dispose(); m.material[2].dispose(); }
+    drum.hidden = false;
+    roul.hidden = true;
+  }
+
   resize();
   camera.position.copy(desired.pos);
   look.copy(desired.look);
@@ -392,5 +454,5 @@ export async function createScene(canvas, hud) {
     const fx = portrait ? focusX : 0;
     moveCamera(home.pos.clone().setX(fx * 0.45), home.look.clone().setX(fx * 0.8), 700);
   }
-  return { update, react, roulette, expectDeath, beginChallenge };
+  return { update, react, roulette, expectDeath, beginChallenge, reveal };
 }

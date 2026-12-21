@@ -197,11 +197,8 @@ function renderTable() {
   let status;
   if (g.winner != null) status = g.winner === g.me ? '🏆 Ganhaste! És o último pirata de pé.' : `🏆 ${nameOf(g.winner)} é o último pirata de pé.`;
   else if (!g.players[g.me].alive) status = 'Foste ao fundo do mar. Fica a ver o resto da partida.';
-  else if (myTurn && g.mustCall) status = 'Só tu tens cartas: tens de desafiar!';
-  else if (myTurn && g.lastPlay) status = 'A tua vez: joga ou grita MENTIROSO!';
-  else if (myTurn) status = `A tua vez: joga 1 a 3 cartas como se fossem ${tableName}.`;
-  else status = `Vez de ${nameOf(g.turn)}…`;
-  if (hot && g.winner == null) status = `🎭 Agora és ${nameOf(g.me)}. ${status}`;
+  else if (myTurn) status = 'Agora é a tua vez';
+  else status = `Vez de ${nameOf(g.turn)}`;
 
   // reação na cena: quem jogou bate as cartas na mesa
   if (cena && g.lastPlay && g.pile > lastPile) cena.react(g.lastPlay.player, 'Punch');
@@ -258,7 +255,6 @@ function renderTable() {
 
       top,
       statusEl,
-      g.lastPlay ? h('p', { class: 'lastplay' }, center.querySelector('.pile p').textContent) : null,
       h('div', { class: 'spacer' }),
       showHand,
       actions,
@@ -290,6 +286,18 @@ addEventListener('keydown', e => {
 // ---------- Desafio: revelar cartas e roleta ----------
 async function playResult(r) {
   const id = ++anim;
+  if (cena) { // 3D: as cartas viram-se em cima da mesa e a roleta segue na cena (não se salta)
+    $('#ov').hidden = true;
+    cena.beginChallenge();
+    cena.react(r.caller, 'Punch');
+    await sleep(700);
+    await cena.reveal(
+      r.cards.map(c => ({ label: CARD[c][0], icon: CARD[c][1], ok: c === r.tableCard || c === 'J', dark: c === 'J' })),
+      `${nameOf(r.caller)}: «MENTIROSO!»`,
+      r.lied ? `${nameOf(r.accused)} mentiu!` : `${nameOf(r.accused)} disse a verdade!`);
+    await cena.roulette(r.loser, nameOf(r.loser), r.shots, r.died);
+    return;
+  }
   const ov = $('#ov');
   const live = () => id === anim;
   const close = () => { if (live()) ov.hidden = true; };
@@ -308,7 +316,6 @@ async function playResult(r) {
     h('p', {}, `${nameOf(r.accused)} disse que eram ${CARD[r.tableCard][0]} ${CARD[r.tableCard][1]}`),
     h('div', { class: 'reveal' }, cards), verdict, roulette, bang, btn));
   ov.hidden = false;
-  if (cena) { cena.beginChallenge(); cena.react(r.caller, 'Punch'); btn.hidden = true; } // no 3D a roleta não se salta
 
   await sleep(700);
   for (const c of cards) { if (!live()) return; c.classList.add('open'); await sleep(350); }
@@ -318,11 +325,6 @@ async function playResult(r) {
   verdict.className = `verdict ${r.lied ? 'bad' : 'ok'}`;
   await sleep(1200);
   if (!live()) return;
-  if (cena) { // a roleta passa-se na cena 3D
-    ov.hidden = true;
-    await cena.roulette(r.loser, nameOf(r.loser), r.shots, r.died);
-    return;
-  }
   roulette.hidden = false;
   roulette.querySelector('.cyl').classList.add('spin');
   await sleep(1800);

@@ -176,10 +176,9 @@ body.mesa3d main { position: relative; z-index: 2; }
 body.mesa3d #table { display: flex; flex-direction: column; min-height: calc(100dvh - 36px); pointer-events: none; }
 body.mesa3d #table > * { pointer-events: auto; }
 body.mesa3d #table .spacer { flex: 1; pointer-events: none; }
-body.mesa3d .top, body.mesa3d .status, .lastplay { text-shadow: 0 2px 4px #000, 0 0 8px #000; }
-.lastplay { text-align: center; margin: 0; color: var(--text); }
+body.mesa3d .top, body.mesa3d .status { text-shadow: 0 2px 4px #000, 0 0 8px #000; }
 /* textos de ajuda quase invisíveis: a carta da mesa e as vidas estão nos cantos */
-.status, .lastplay { font-size: .8rem; opacity: .35; }
+.status { font-size: .8rem; opacity: .35; }
 .status.mine { font-weight: normal; }
 .chip { color: var(--text); }
 .chip b { color: var(--gold); }
