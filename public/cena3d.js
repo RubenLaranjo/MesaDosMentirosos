@@ -33,7 +33,7 @@ export async function createScene(canvas, hud) {
   canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', e => {
     if (!drag) return;
-    yaw = Math.max(-1.3, Math.min(1.3, yaw + (e.clientX - drag.x) * 0.006));
+    yaw = Math.max(-1.3, Math.min(1.3, yaw + (e.clientX - drag.x) * 0.003));
     pitch = Math.max(-0.45, Math.min(0.45, pitch - (e.clientY - drag.y) * 0.004));
     drag = { x: e.clientX, y: e.clientY };
   });
