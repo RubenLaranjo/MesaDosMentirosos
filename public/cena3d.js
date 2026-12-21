@@ -27,18 +27,22 @@ export async function createScene(canvas, hud) {
   let portrait = false, focusX = 0; // na vertical a câmara roda para o pirata da vez
   const desired = { pos: new THREE.Vector3(), look: new THREE.Vector3() }; // para onde a câmara vai
   let fp = -1; // pirata de quem está a jogar neste ecrã: vê pelos olhos dele
-  // Olhar à volta: arrastar o dedo/rato no ecrã roda a cabeça (volta ao centro quando muda a vista)
-  let yaw = 0, pitch = 0, drag = null, lastFp = -2;
+  // Olhar para os lados (só na horizontal): arrastar o dedo/rato, ou A/D e setas. Volta a olhar de frente quando muda a vista.
+  let yaw = 0, drag = null, lastFp = -2, turnKey = 0;
+  const KEYS = { a: 1, arrowleft: 1, d: -1, arrowright: -1 };
+  addEventListener('keydown', e => { if (KEYS[e.key.toLowerCase()] && e.target.tagName !== 'INPUT') { turnKey = KEYS[e.key.toLowerCase()]; e.preventDefault(); } });
+  addEventListener('keyup', e => { if (KEYS[e.key.toLowerCase()] === turnKey) turnKey = 0; });
+  addEventListener('blur', () => { turnKey = 0; });
+  const clampYaw = y => Math.max(-1.3, Math.min(1.3, y));
   canvas.style.touchAction = 'none';
   canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', e => {
     if (!drag) return;
-    yaw = Math.max(-1.3, Math.min(1.3, yaw + (e.clientX - drag.x) * 0.003));
-    pitch = Math.max(-0.45, Math.min(0.45, pitch - (e.clientY - drag.y) * 0.004));
+    yaw = clampYaw(yaw + (e.clientX - drag.x) * 0.003);
     drag = { x: e.clientX, y: e.clientY };
   });
   for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => { drag = null; });
-  const UP = new THREE.Vector3(0, 1, 0), aim = new THREE.Vector3(), right = new THREE.Vector3();
+  const UP = new THREE.Vector3(0, 1, 0), aim = new THREE.Vector3();
   const dying = new Set(); // vão morrer na roleta que aí vem: não se deitam antes do tiro
 
   function resize() {
@@ -57,7 +61,7 @@ export async function createScene(canvas, hud) {
   // Na tua vez: 1.ª pessoa, dos olhos do teu pirata (o corpo esconde-se). À espera: a mesa toda.
   function computeView() {
     const me = pirates[fp] && !pirates[fp].dead ? pirates[fp] : null;
-    if (fp !== lastFp) { yaw = 0; pitch = 0; lastFp = fp; }
+    if (fp !== lastFp) { yaw = 0; lastFp = fp; }
     for (const p of pirates) p.body.visible = p !== me;
     if (me) {
       const toC = new THREE.Vector3(-me.holder.position.x, 0, -me.holder.position.z).normalize();
@@ -264,9 +268,8 @@ export async function createScene(canvas, hud) {
     lamp.intensity = 26 + Math.sin(t * 7) * 1.4 + Math.sin(t * 17.3) * 0.9; // candeeiro a tremeluzir
     if (!busy) { // desliza suavemente para a vista pedida
       camera.position.lerp(desired.pos, 0.06);
-      aim.copy(desired.look).sub(desired.pos).applyAxisAngle(UP, yaw); // para onde estás a olhar
-      right.crossVectors(aim, UP).normalize();
-      aim.applyAxisAngle(right, pitch).add(desired.pos);
+      if (turnKey) yaw = clampYaw(yaw + turnKey * 1.6 * dt);
+      aim.copy(desired.look).sub(desired.pos).applyAxisAngle(UP, yaw).add(desired.pos); // para onde estás a olhar
       look.lerp(aim, 0.15);
     }
     camera.lookAt(look);

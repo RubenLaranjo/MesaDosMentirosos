@@ -69,7 +69,11 @@ input {
 .rules summary { font-weight: bold; cursor: pointer; }
 
 /* Mesa */
-.top { display: flex; justify-content: space-between; color: var(--muted); font-size: .9rem; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
+.top .big { font-size: 1.15rem; }
+.top .meta { font-size: .75rem; opacity: .5; text-align: center; }
+.top .lives { color: #e0453a; letter-spacing: 1px; white-space: nowrap; }
+.top .lives .lost { opacity: .4; }
 .players { list-style: none; padding: 0; margin: 8px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 .players li {
   display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 8px 10px; border-radius: 8px;
@@ -174,6 +178,9 @@ body.mesa3d #table > * { pointer-events: auto; }
 body.mesa3d #table .spacer { flex: 1; pointer-events: none; }
 body.mesa3d .top, body.mesa3d .status, .lastplay { text-shadow: 0 2px 4px #000, 0 0 8px #000; }
 .lastplay { text-align: center; margin: 0; color: var(--text); }
+/* textos de ajuda quase invisíveis: a carta da mesa e as vidas estão nos cantos */
+.status, .lastplay { font-size: .8rem; opacity: .35; }
+.status.mine { font-weight: normal; }
 .chip { color: var(--text); }
 .chip b { color: var(--gold); }
 select { width: 100%; font: inherit; font-size: 1.05rem; padding: 8px; border: 2px solid #8a6a3a; border-radius: 8px; background: #fff8e6; color: var(--ink); }
@@ -193,3 +200,11 @@ select { width: 100%; font: inherit; font-size: 1.05rem; padding: 8px; border: 2
 .roleta3d .cyl .ch { left: 28px; top: 28px; transform: rotate(calc(var(--k) * 60deg)) translateY(-24px); }
 .flash { position: absolute; inset: 0; background: #fff; opacity: 0; transition: opacity .5s; }
 .flash.on { opacity: .9; transition: none; }
+/* na mesa 3D o cabeçalho vai aos cantos do ecrã */
+body.mesa3d .top { position: fixed; top: 0; left: 0; right: 0; padding: max(10px, env(safe-area-inset-top)) 14px 0; z-index: 3; }
+body.mesa3d .status { margin-top: 44px; }
+/* atalhos de teclado: número no canto da carta, tecla nos botões; escondidos em ecrãs de toque */
+.card { position: relative; }
+.hand .card kbd { position: absolute; top: 3px; left: 5px; font: bold .7rem sans-serif; opacity: .6; }
+.actions kbd { margin-left: 6px; font: .65rem sans-serif; opacity: .6; border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; vertical-align: middle; }
+@media (hover: none) { .hand .card kbd, .actions kbd { display: none; } }

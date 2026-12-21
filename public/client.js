@@ -231,7 +231,7 @@ function renderTable() {
       else toast('No máximo 3 cartas');
       renderTable();
     },
-  }, h('b', {}, CARD[c][1]), h('small', {}, CARD[c][0]))));
+  }, h('kbd', {}, String(k + 1)), h('b', {}, CARD[c][1]), h('small', {}, CARD[c][0]))));
 
   const actions = g.winner != null
     ? h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => send('again') }, 'Jogar outra vez'))
@@ -239,17 +239,24 @@ function renderTable() {
       h('button', {
         class: 'btn', disabled: !myTurn || g.mustCall || sel.size === 0,
         onclick: () => send('play', { picks: [...sel] }),
-      }, sel.size ? `Jogar ${plural(sel.size, 'carta', 'cartas')}` : 'Jogar'),
-      h('button', { class: 'btn liar', disabled: !myTurn || !g.lastPlay, onclick: () => send('liar') }, 'MENTIROSO!'),
+      }, sel.size ? `Jogar ${plural(sel.size, 'carta', 'cartas')}` : 'Jogar', h('kbd', {}, 'Enter')),
+      h('button', { class: 'btn liar', disabled: !myTurn || !g.lastPlay, onclick: () => send('liar') }, 'MENTIROSO!', h('kbd', {}, 'Shift dir.')),
     );
+
+  // Cantos: à esquerda a carta da mesa, à direita as vidas (gatilhos que faltam; a bala continua aleatória).
+  const lives = g.players[g.me].alive ? 6 - g.players[g.me].shots : 0;
+  const top = h('header', { class: 'top' },
+    h('span', { class: 'chip big' }, h('b', {}, `${tableIcon} Mesa de ${tableName === 'Rei' ? 'Reis' : tableName === 'Rainha' ? 'Rainhas' : 'Ases'}`)),
+    h('span', { class: 'meta' }, `Mesa ${S.code} · Ronda ${g.round}`),
+    h('span', { class: 'chip big lives', 'aria-label': `${plural(lives, 'vida', 'vidas')} de 6` },
+      '❤'.repeat(lives), h('span', { class: 'lost' }, '♡'.repeat(6 - lives))));
 
   const statusEl = h('p', { class: `status ${myTurn ? 'mine' : ''}`, 'aria-live': 'polite' }, status);
   const showHand = g.players[g.me].alive && g.winner == null ? hand : null;
   if (cena) { // 3D: os piratas e as cartas jogadas estão na cena; aqui só a carta da mesa, o estado e a mão
     $('#table').replaceChildren(...[
 
-      h('header', { class: 'top' }, h('span', {}, 'Mesa ', h('b', {}, S.code)),
-        h('span', { class: 'chip' }, 'Carta da mesa: ', h('b', {}, `${tableIcon} ${tableName}`)), h('span', {}, `Ronda ${g.round}`)),
+      top,
       statusEl,
       g.lastPlay ? h('p', { class: 'lastplay' }, center.querySelector('.pile p').textContent) : null,
       h('div', { class: 'spacer' }),
@@ -259,7 +266,7 @@ function renderTable() {
     return;
   }
   $('#table').replaceChildren(...[
-    h('header', { class: 'top' }, h('span', {}, 'Mesa ', h('b', {}, S.code)), h('span', {}, `Ronda ${g.round}`)),
+    top,
     players,
     center,
     statusEl,
@@ -267,6 +274,18 @@ function renderTable() {
     actions,
   ].filter(Boolean));
 }
+
+// Atalhos: 1–5 escolhem cartas, Enter joga, Shift direito grita MENTIROSO. Clicam nos botões, que já sabem se podem.
+addEventListener('keydown', e => {
+  if ($('#table').hidden || !$('#ov').hidden || e.target.tagName === 'INPUT') return;
+  let b = null;
+  if (/^(Digit|Numpad)[1-5]$/.test(e.code)) b = $(`#table .hand button:nth-child(${e.code.slice(-1)})`);
+  else if (e.key === 'Enter') b = $('#table .actions .btn:not(.liar)');
+  else if (e.code === 'ShiftRight') b = $('#table .btn.liar');
+  if (!b) return;
+  e.preventDefault(); // o Enter num botão com foco não clica duas vezes
+  b.click();
+});
 
 // ---------- Desafio: revelar cartas e roleta ----------
 async function playResult(r) {
