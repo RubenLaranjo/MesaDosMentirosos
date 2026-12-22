@@ -46,6 +46,7 @@ const Som = (() => {
       for (let k = 0, at = 0; k < 18; k++, at += 0.04 + k * 0.007) tick(t + at, 0.25);
       for (const b of [1.15, 1.85]) { tone(t + b, 0.16, 70, 0.9, 45); tone(t + b + 0.2, 0.16, 60, 0.6, 40); }
     },
+    tick: t => tick(t, 0.3),
     click: t => { tick(t, 0.8); tick(t + 0.05, 0.4); },
     bang: t => { noise(t, 1.1, 'lowpass', 6000, 0.8, 120); tone(t, 0.5, 140, 0.8, 30); },
     turn: t => { tone(t, 0.9, 880, 0.18); tone(t, 0.6, 1320, 0.08); },
@@ -87,7 +88,14 @@ const Som = (() => {
       for (const at of [2, 5]) for (const m of CHORD[root]) pluck(t + at * EIGHTH, 0.3, m, 0.07);
       for (const [m, len] of notes) { pluck(t, len * EIGHTH + 0.25, m, 0.3); t += len * EIGHTH; }
     });
-    return c.startRendering();
+    return c.startRendering().then(b => { // estalidos da lareira por cima da música
+      const d = b.getChannelData(0);
+      for (let k = 0; k < end * 3; k++) {
+        const at = Math.floor(Math.random() * (d.length - 200)), vol = 0.1 + Math.random() * 0.25;
+        for (let i = 0; i < 200; i++) d[at + i] += (Math.random() * 2 - 1) * vol * Math.exp(-i / 40);
+      }
+      return b;
+    });
   }
 
   function apply() {

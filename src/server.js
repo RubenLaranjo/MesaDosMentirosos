@@ -15,6 +15,9 @@ const TYPES = {
 };
 const EMPTY_ROOM_MS = 10 * 60 * 1000;
 const AWAY_MS = 30 * 1000;    // tempo para voltar antes de perder a vez
+const TURN_MS = 45 * 1000;    // tempo para jogar
+const SHOW_MS = 12 * 1000;    // somado depois de um desafio: a página está a mostrar as cartas e a roleta
+const BACK_MS = 10 * 1000;    // tempo mínimo para quem volta à mesa na sua vez
 const MIN_SKIP_MS = 3 * 1000; // quem já está fora há mais tempo passa a vez ao fim disto
 
 function notFound(res) { res.writeHead(404); res.end('Não encontrado'); }
@@ -36,7 +39,7 @@ const server = http.createServer((req, res) => {
 });
 const io = new Server(server);
 
-const rooms = new Map(); // código -> { code, seats: [{ token, name, socket, leftAt }], game, result, n, timer, skipTimer }
+const rooms = new Map(); // código -> { code, seats: [{ token, name, socket, leftAt }], game, result, n, timer, turnTimer, turnKey, shownN, deadline }
 
 function newCode() {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -54,17 +57,34 @@ function cleanName(name) {
 
 const hostIndex = room => room.seats.findIndex(s => s.socket);
 
-// Se quem tem a vez está ausente, passa-lhe a vez (só com algum jogador vivo ligado, senão ninguém joga).
-function armSkip(room) {
-  clearTimeout(room.skipTimer);
+// Relógio da vez: a quem está ausente passa a vez; a quem está ligado e não joga, joga-se por ele.
+// Só com algum jogador vivo ligado, senão ninguém joga.
+function armTurn(room) {
+  clearTimeout(room.turnTimer);
   const g = room.game;
-  if (!g || g.winner != null || room.seats[g.turn].socket || !g.players.some((p, i) => p.alive && room.seats[i].socket)) return;
-  const wait = Math.max(MIN_SKIP_MS, room.seats[g.turn].leftAt + AWAY_MS - Date.now());
-  room.skipTimer = setTimeout(() => { G.skip(g); send(room); }, wait);
+  if (!g || g.winner != null || !g.players.some((p, i) => p.alive && room.seats[i].socket)) return;
+  const key = `${g.round}:${g.turn}:${g.pile}`; // muda a cada jogada; entradas e saídas não dão tempo extra
+  if (key !== room.turnKey) {
+    const n = room.result ? room.result.n : 0;
+    room.deadline = Date.now() + TURN_MS + (n !== room.shownN ? SHOW_MS : 0);
+    room.turnKey = key;
+    room.shownN = n;
+  }
+  const seat = room.seats[g.turn];
+  if (!seat.socket) {
+    room.turnTimer = setTimeout(() => { G.skip(g); send(room); }, Math.max(MIN_SKIP_MS, seat.leftAt + AWAY_MS - Date.now()));
+    return;
+  }
+  room.turnTimer = setTimeout(() => {
+    const r = G.timeUp(g);
+    if (r) room.result = { ...r, n: ++room.n };
+    io.to(seat.socket).emit('timeup');
+    send(room);
+  }, Math.max(0, room.deadline - Date.now()));
 }
 
 function send(room) {
-  armSkip(room);
+  armTurn(room);
   const host = hostIndex(room);
   room.seats.forEach((s, i) => {
     if (!s.socket) return;
@@ -73,6 +93,7 @@ function send(room) {
       seats: room.seats.map(x => ({ name: x.name, online: !!x.socket })),
       game: room.game && G.view(room.game, s.token),
       result: room.result,
+      timeLeft: room.game && room.seats[room.game.turn].socket ? Math.max(0, room.deadline - Date.now()) : null,
     });
   });
 }
@@ -111,6 +132,7 @@ io.on('connection', socket => {
     socket.data = { code: room.code, token };
     room.seats.find(s => s.token === token).socket = socket.id;
     clearTimeout(room.timer);
+    if (room.game && room.seats[room.game.turn].token === token) room.deadline = Math.max(room.deadline, Date.now() + BACK_MS);
     send(room);
     return { code: room.code, token };
   }
@@ -176,6 +198,8 @@ io.on('connection', socket => {
     room.game = G.newGame(seats.map(s => s.token));
     room.seats = seats;
     room.result = null;
+    room.turnKey = null;
+    room.shownN = 0;
     send(room);
   });
 

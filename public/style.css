@@ -190,6 +190,7 @@ body.mesa3d .top, body.mesa3d .status { text-shadow: 0 2px 4px #000, 0 0 8px #00
 /* textos de ajuda quase invisíveis: a carta da mesa e as vidas estão nos cantos */
 .status { font-size: .8rem; opacity: .35; }
 .status.mine { font-weight: normal; }
+.status.low { opacity: 1; font-size: 1.1rem; font-weight: bold; color: #ff8a7d; }
 .chip { color: var(--text); }
 .chip b { color: var(--gold); }
 select { width: 100%; font: inherit; font-size: 1.05rem; padding: 8px; border: 2px solid #8a6a3a; border-radius: 8px; background: #fff8e6; color: var(--ink); }

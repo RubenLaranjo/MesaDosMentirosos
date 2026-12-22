@@ -115,6 +115,15 @@ test('ausente: ninguém se desafia a si próprio nem fica preso, começa ronda n
   assert.equal(must.round, 2); assert.equal(must.turn, 2);
 });
 
+test('acabou o tempo: joga uma carta, ou desafia quando é obrigado', () => {
+  const g = rigged([['K', 'K'], ['Q']]);
+  assert.equal(G.timeUp(g), null);
+  assert.equal(g.players[0].hand.length, 1); assert.equal(g.pile, 1); assert.equal(g.turn, 1);
+  G.play(g, 'p1', [0]); // p1 sem cartas: p0 é obrigado
+  const r = G.timeUp(g);
+  assert.equal(r.caller, 0); assert.equal(r.lied, true);
+});
+
 test('desistir: elimina, recomeça a ronda e o último que fica ganha', () => {
   const g = rigged([['K', 'K'], ['K', 'K'], ['A', 'A']]);
   G.play(g, 'p0', [0]);

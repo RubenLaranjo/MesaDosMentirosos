@@ -104,6 +104,14 @@ function skip(g) {
   else g.turn = next;
 }
 
+// Acabou o tempo de quem está ligado: joga uma carta ao acaso por ele, ou desafia se for obrigado (devolve o desafio).
+function timeUp(g) {
+  const p = g.players[g.turn];
+  if (mustCall(g)) return callLiar(g, p.id);
+  play(g, p.id, [Math.floor(g.rnd() * p.hand.length)]);
+  return null;
+}
+
 // Desistir: fica eliminado e a ronda recomeça com cartas novas para os que ficam.
 function quit(g, id) {
   const i = indexOf(g, id);
@@ -131,4 +139,4 @@ function view(g, id) {
   };
 }
 
-module.exports = { RANKS, JOKER, HAND, CHAMBERS, MIN_PLAYERS, MAX_PLAYERS, makeDeck, newGame, play, callLiar, skip, quit, view };
+module.exports = { RANKS, JOKER, HAND, CHAMBERS, MIN_PLAYERS, MAX_PLAYERS, makeDeck, newGame, play, callLiar, skip, timeUp, quit, view };

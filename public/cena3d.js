@@ -2,10 +2,12 @@
 // Só mostra o que a página lhe diz (update/react/roulette); as regras e as cartas estão no servidor.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { addRoom } from './taberna.js';
+import { createPose } from './postura.js';
 
 const FILES = ['capitao', 'henry', 'anne', 'mako', 'sharky', 'esqueleto'];
 export const PIRATE_NAMES = ['Capitão', 'Henry', 'Anne', 'Mako', 'Sharky', 'Esqueleto'];
-const TABLE_R = 1.7, SEAT_R = 2.45, TABLE_Y = 0.86, HEAD_Y = 1.55;
+const TABLE_R = 1.7, SEAT_R = 1.98, EYES_R = 2.15, TABLE_Y = 0.86, HEAD_Y = 1.55;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export async function createScene(canvas, hud, sound) {
@@ -18,7 +20,7 @@ export async function createScene(canvas, hud, sound) {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x120a05);
-  scene.fog = new THREE.Fog(0x120a05, 6, 13);
+  scene.fog = new THREE.Fog(0x120a05, 9, 24);
 
   const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 50);
   const home = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
@@ -73,10 +75,10 @@ export async function createScene(canvas, hud, sound) {
   function computeView() {
     const me = pirates[fp] && !pirates[fp].dead ? pirates[fp] : null;
     if (fp !== lastFp) { yaw = 0; lastFp = fp; }
-    for (const p of pirates) p.body.visible = p !== me;
+    for (const p of pirates) p.body.visible = p.fan.visible = p !== me;
     if (me) {
       const toC = new THREE.Vector3(-me.holder.position.x, 0, -me.holder.position.z).normalize();
-      desired.pos.copy(me.holder.position).addScaledVector(toC, 0.3).setY(1.62);
+      desired.pos.copy(me.holder.position).addScaledVector(toC, SEAT_R - EYES_R).setY(1.62);
       desired.look.set(0, TABLE_Y, 0).addScaledVector(toC, 0.5);
     } else if (pirates[won]) {
       const at = pirates[won].holder.position;
@@ -90,7 +92,7 @@ export async function createScene(canvas, hud, sound) {
   }
   addEventListener('resize', resize);
 
-  scene.add(new THREE.HemisphereLight(0x8a6a4a, 0x1a0f08, 1.0));
+  scene.add(new THREE.HemisphereLight(0x9a7a5a, 0x2a1a10, 1.6));
   const lamp = new THREE.PointLight(0xffaa55, 26, 0, 2);
   lamp.position.set(0, 2.8, 0);
   lamp.castShadow = true;
@@ -110,13 +112,8 @@ export async function createScene(canvas, hud, sound) {
   spot.position.set(0, 4.5, 0);
   scene.add(lamp, bulb, shade, cord, flashLight, spot, spot.target);
 
-  // ---------- Sala e mesa (formas simples) ----------
+  // ---------- Mesa (formas simples; a sala está em taberna.js) ----------
   const wood = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), wood(0x3b2313));
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  const walls = new THREE.Mesh(new THREE.BoxGeometry(14, 7, 14), new THREE.MeshStandardMaterial({ color: 0x2a170b, side: THREE.BackSide }));
-  walls.position.y = 3.5;
   const top = new THREE.Mesh(new THREE.CylinderGeometry(TABLE_R, TABLE_R, 0.09, 48), wood(0x6b3f1d));
   top.position.y = TABLE_Y;
   const rim = new THREE.Mesh(new THREE.TorusGeometry(TABLE_R, 0.05, 8, 48), wood(0x4a2a12));
@@ -125,7 +122,7 @@ export async function createScene(canvas, hud, sound) {
   const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.45, 0.82, 16), wood(0x4a2a12));
   leg.position.y = 0.41;
   for (const m of [top, rim, leg]) { m.castShadow = true; m.receiveShadow = true; }
-  scene.add(floor, walls, top, rim, leg);
+  scene.add(top, rim, leg);
 
   // Monte de cartas jogadas, ao centro (só costas: ninguém vê o que são)
   const pileGroup = new THREE.Group();
@@ -157,7 +154,7 @@ export async function createScene(canvas, hud, sound) {
       c.rotation.y = Math.random() * Math.PI;
       c.castShadow = true;
       pileGroup.add(c);
-      if (pirates[from]) fly(c, handPos(pirates[from], 2.0, 1.25), c.position.clone(), 450, 80 * j++, 9);
+      if (pirates[from]) fly(c, handPos(pirates[from], 1.25, 1.05), c.position.clone(), 450, 380 + 80 * j++, 9); // espera que a mão chegue à mesa
     }
   }
 
@@ -185,9 +182,13 @@ export async function createScene(canvas, hud, sound) {
     return obj;
   }
 
-  function placeProp(gltf, height, x, y, z, ry = 0) {
+  function propHolder(gltf, height) {
     const holder = new THREE.Group();
     holder.add(fit(gltf.scene, height));
+    return holder;
+  }
+  function placeProp(gltf, height, x, y, z, ry = 0) {
+    const holder = propHolder(gltf, height);
     holder.position.set(x, y, z);
     holder.rotation.y = ry;
     scene.add(holder);
@@ -205,8 +206,7 @@ export async function createScene(canvas, hud, sound) {
   placeProp(garrafa, 0.32, 0.55, TABLE_Y + 0.045, 0.45, 0.3);
   placeProp(moedas, 0.1, -0.6, TABLE_Y + 0.045, 0.5);
   placeProp(caveira, 0.22, 0.8, TABLE_Y + 0.045, -0.45, -0.6);
-  placeProp(barril, 1.0, -3.2, 0, 1.4, 0.4);
-  placeProp(bau, 0.6, 3.1, 0, 1.0, -0.8);
+  const animateRoom = addRoom(scene, { barril: propHolder(barril, 1.0), bau: propHolder(bau, 0.6) });
   {
     const o = revolver.scene;
     const size = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
@@ -227,16 +227,57 @@ export async function createScene(canvas, hud, sound) {
     const mixer = new THREE.AnimationMixer(body);
     const clips = {};
     for (const c of g.animations) {
-      const m = c.name.match(/\|(Death|Idle|Yes|No|Wave|Punch)\|/);
+      const m = c.name.match(/\|(Death|Idle)\|/);
       if (m) clips[m[1]] = mixer.clipAction(c);
     }
     const label = document.createElement('div');
     label.className = 'etiqueta';
     hud.append(label);
-    const p = { k, holder, body, mixer, clips, current: null, dead: false, label };
-    playAnim(p, 'Idle');
-    clips.Idle.time = Math.random() * clips.Idle.getClip().duration; // não respiram todos ao mesmo tempo
+    clips.Idle.play();
+    mixer.update(0); // pose de repouso, de onde parte a postura sentada
+    const pose = createPose(body, holder);
+    if (FILES[k] === 'esqueleto') { // o modelo vem sem crânio: leva o que já há na mesa
+      const skull = propHolder({ scene: caveira.scene.clone() }, 0.46), neck = body.getObjectByName('Head');
+      neck.getWorldPosition(skull.position);
+      skull.position.y -= 0.02;
+      scene.add(skull);
+      neck.attach(skull);
+    }
+    mixer.stopAllAction();
+
+    const stool = new THREE.Group();
+    const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.07, 16), wood(0x5a3519));
+    seat.position.y = pose.seatY;
+    stool.add(seat);
+    for (let j = 0; j < 4; j++) {
+      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, pose.seatY, 6), wood(0x3a2110));
+      const a = Math.PI / 4 + j * Math.PI / 2;
+      l.position.set(Math.cos(a) * 0.15, pose.seatY / 2, Math.sin(a) * 0.15);
+      stool.add(l);
+    }
+    stool.traverse(o => { o.castShadow = o.receiveShadow = true; });
+    const fan = new THREE.Group(); // as cartas que tem na mão, de costas para os outros
+    fan.position.set(0.13, 1.0, 0.36);
+    fan.rotation.x = 1.25;
+    holder.add(stool, fan);
+    const p = { k, holder, body, mixer, clips, pose, stool, fan, dead: false, label, hold: null, glance: null, glanceAt: 0 };
+    stoolUp(p);
     return p;
+  }
+
+  function stoolUp(p) {
+    p.stool.rotation.x = 0;
+    p.stool.position.set(0, 0, -0.16);
+  }
+
+  function setFan(p, n) {
+    while (p.fan.children.length > n) p.fan.remove(p.fan.children.at(-1));
+    while (p.fan.children.length < n) p.fan.add(new THREE.Mesh(cardGeo, backMat));
+    p.fan.children.forEach((c, j) => {
+      const a = (j - (n - 1) / 2) * 0.24;
+      c.position.set(Math.sin(a) * 0.16, j * 0.005, -Math.cos(a) * 0.16);
+      c.rotation.y = -a;
+    });
   }
 
   // Lugares à volta da mesa toda, igualmente espaçados, pela ordem do jogo.
@@ -254,32 +295,53 @@ export async function createScene(canvas, hud, sound) {
     });
   }
 
-  // Troca suave de animação; once = toca uma vez e fica na última pose.
-  function playAnim(p, name, once = false) {
-    const next = p.clips[name];
-    if (!next) return 0;
-    next.reset();
-    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
-    next.clampWhenFinished = once;
-    next.play();
-    if (p.current && p.current !== next) p.current.crossFadeTo(next, 0.25, false);
-    p.current = next;
-    return next.getClip().duration * 1000;
-  }
-
-  // Deitado de vez (quem entra a meio ou refresca a página não vê a queda outra vez)
-  function lieDown(p) {
+  // Cai do banco para trás. now = já deitado (quem entra a meio ou refresca a página não vê a queda outra vez)
+  function die(p, now = false) {
     p.dead = true;
-    playAnim(p, 'Death', true);
-    p.current.time = p.current.getClip().duration;
+    p.hold = null;
+    setFan(p, 0);
+    const a = p.clips.Death, ms = a.getClip().duration * 1000;
+    a.reset();
+    a.setLoop(THREE.LoopOnce);
+    a.clampWhenFinished = true;
+    a.play();
+    if (now) a.time = ms / 1000;
+    tween(now ? 1 : 550, 0, e => {
+      if (!p.dead) return;
+      p.body.position.set(0, p.pose.floorY + p.pose.lift * (1 - e * e), -0.55 * e);
+      p.stool.rotation.x = -Math.PI / 2 * e;
+      p.stool.position.set(0.5 * e, 0.22 * e, -0.16 - 0.2 * e);
+    });
+    return ms;
   }
 
+  function revive(p) {
+    p.dead = false;
+    p.mixer.stopAllAction();
+    stoolUp(p);
+  }
+
+  // play = joga cartas, slam = bate na mesa, Yes / No = com a cabeça
   function react(k, name) {
     const p = pirates[k];
-    if (!p || p.dead) return;
-    const ms = playAnim(p, name, true);
-    const action = p.current;
-    setTimeout(() => { if (p.current === action && !p.dead) playAnim(p, 'Idle'); }, ms);
+    if (p && !p.dead) p.pose.gesture(name);
+  }
+
+  // Para onde olham: attention = pirata (ou ponto) que interessa agora; de vez em quando espreitam outro lado.
+  let attention = null;
+  const headOf = p => p.holder.position.clone().setY(p.dead ? 0.4 : HEAD_Y);
+  const ownCards = p => p.holder.localToWorld(new THREE.Vector3(0.1, 1.0, 0.55));
+  function lookTarget(p, t) {
+    if (p.hold) return camera.position;
+    if (won === p.k) return camera.position;
+    if (attention && attention.isVector3) return attention;
+    if (t > p.glanceAt) {
+      const others = pirates.filter(o => o !== p && o.holder.visible && !o.dead);
+      p.glance = Math.random() < 0.3 && others.length ? others[Math.floor(Math.random() * others.length)] : null;
+      p.glanceAt = t + (p.glance ? 0.8 + Math.random() : 2 + Math.random() * 4);
+    }
+    const o = busy ? pirates[attention] : p.glance || pirates[attention];
+    return o && o !== p ? headOf(o) : ownCards(p);
   }
 
   // ---------- Estado vindo do jogo ----------
@@ -291,18 +353,18 @@ export async function createScene(canvas, hud, sound) {
     focusX = winner == null && pirates[turn] ? pirates[turn].holder.position.x : 0;
     setPile(pile, from);
     if ((winner ?? -1) !== won) {
-      if (pirates[won] && !pirates[won].dead) playAnim(pirates[won], 'Idle');
       won = winner ?? -1;
-      if (pirates[won]) playAnim(pirates[won], 'Wave');
     }
+    attention = winner ?? turn;
     const lit = pirates[winner ?? turn];
     spotOn = !!lit && fp < 0;
     if (lit) spotAt.copy(lit.holder.position).setY(1);
     if (!busy) computeView();
     players.forEach((pl, k) => {
       const p = pirates[k];
-      if (!pl.alive && !p.dead) lieDown(p);
-      if (pl.alive && p.dead) { p.dead = false; playAnim(p, 'Idle'); } // jogo novo
+      if (!pl.alive && !p.dead) die(p, true);
+      if (pl.alive && p.dead) revive(p); // jogo novo
+      setFan(p, pl.alive && winner == null ? pl.cards : 0);
       p.label.className = ['etiqueta', k === turn && winner == null ? 'turn' : '', pl.alive ? '' : 'dead', k === me ? 'me' : '', pl.online === false ? 'off' : ''].join(' ');
       p.label.replaceChildren(
         Object.assign(document.createElement('b'), { textContent: pl.name + (k === me ? ' (tu)' : '') }),
@@ -320,8 +382,13 @@ export async function createScene(canvas, hud, sound) {
   let shake = 0;
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta(), t = clock.elapsedTime;
-    for (const p of pirates) if (p.holder.visible) p.mixer.update(dt);
+    for (const p of pirates) {
+      if (!p.holder.visible) continue;
+      if (p.dead) p.mixer.update(dt);
+      else if (p.body.visible) p.pose.update(t, dt, { lookAt: lookTarget(p, t), hold: p.hold, cheer: won === p.k });
+    }
     lamp.intensity = 26 + Math.sin(t * 7) * 1.4 + Math.sin(t * 17.3) * 0.9; // candeeiro a tremeluzir
+    animateRoom(t);
     runTweens();
     spot.target.position.lerp(spotAt, 1 - Math.exp(-6 * dt));
     spot.intensity += ((spotOn ? 70 : 0) - spot.intensity) * (1 - Math.exp(-6 * dt));
@@ -410,18 +477,21 @@ export async function createScene(canvas, hud, sound) {
     busy = true;
     spotAt.copy(p.holder.position).setY(1);
     spotOn = true;
+    attention = k;
+    p.fan.visible = false; // pousa as cartas (computeView volta a mostrá-las)
     p.body.visible = true; // se for o teu pirata, aparece para a roleta
     roul.hidden = false;
     const head = p.holder.position.clone().setY(HEAD_Y);
     const toCenter = new THREE.Vector3(-head.x, 0, -head.z).normalize();
-    const side = new THREE.Vector3(toCenter.z, 0, -toCenter.x); // à direita do pirata, visto de frente
+    const side = new THREE.Vector3(-toCenter.z, 0, toCenter.x); // lado da mão direita do pirata
     const camPos = head.clone().addScaledVector(toCenter, 2.5).setY(1.95);
 
     fala.textContent = `${name} pega no revólver… (risco: 1 em ${7 - shots})`;
     await moveCamera(camPos, head.clone().setY(1.35), 1000);
 
-    gun.position.copy(head).addScaledVector(side, 0.62).addScaledVector(toCenter, 0.15);
+    gun.position.copy(head).addScaledVector(side, 0.5).addScaledVector(toCenter, 0.08).setY(1.43);
     gun.lookAt(head);
+    p.hold = gun.position.clone().addScaledVector(side, 0.04).setY(1.25); // os dedos chegam à coronha
     gun.visible = true;
     drum.classList.add('spin');
     sound('spin');
@@ -429,7 +499,7 @@ export async function createScene(canvas, hud, sound) {
     let still = false;
     (function tremble() {
       if (still) return;
-      gun.position.y = HEAD_Y + Math.sin(performance.now() / 40) * 0.004; // a mão treme
+      gun.position.y = 1.43 + Math.sin(performance.now() / 40) * 0.004; // a mão treme
       requestAnimationFrame(tremble);
     })();
     await sleep(1800);
@@ -450,14 +520,14 @@ export async function createScene(canvas, hud, sound) {
       flash.classList.remove('on');
       flashLight.intensity = 0;
       gun.visible = false;
-      p.dead = true;
-      const fall = Math.min(playAnim(p, 'Death', true), 2500);
+      const fall = die(p);
       moveCamera(camPos, head.clone().setY(0.6), fall); // a câmara segue a queda
       await sleep(fall + 900);
     } else {
       fala.textContent = `Clique… ${name} safou-se! (${shots}/6)`;
       sound('click');
       gun.visible = false;
+      p.hold = null;
       react(k, 'Yes');
       await sleep(1800);
     }
@@ -493,6 +563,7 @@ export async function createScene(canvas, hud, sound) {
   // cards = [{ label, icon, ok, dark }]; shout = quem gritou MENTIROSO; verdict = mentiu ou não (texto)
   async function reveal(cards, shout, verdict, lied, caller, accused) {
     busy = true;
+    attention = new THREE.Vector3(0, TABLE_Y, -0.1);
     roul.hidden = false;
     drum.hidden = true;
     fala.textContent = shout;
@@ -528,6 +599,7 @@ export async function createScene(canvas, hud, sound) {
     }
     fala.textContent = verdict;
     sound(lied ? 'lie' : 'truth');
+    attention = lied ? accused : caller;
     react(lied ? caller : accused, 'Yes');
     react(lied ? accused : caller, 'No');
     await sleep(1600);
@@ -540,10 +612,11 @@ export async function createScene(canvas, hud, sound) {
   camera.position.copy(desired.pos);
   look.copy(desired.look);
   // Desafio: todos passam a ver a mesa toda até ao fim da roleta.
-  function beginChallenge() {
+  function beginChallenge(caller) {
     busy = true;
+    attention = caller;
     spotOn = false;
-    for (const p of pirates) p.body.visible = true;
+    for (const p of pirates) p.body.visible = p.fan.visible = true;
     const fx = portrait ? focusX : 0;
     moveCamera(home.pos.clone().setX(fx * 0.45), home.look.clone().setX(fx * 0.8), 700);
   }

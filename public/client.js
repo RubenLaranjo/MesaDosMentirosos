@@ -129,6 +129,7 @@ socket.on('connect', () => {
 socket.on('disconnect', () => toast('Ligação perdida… a tentar voltar'));
 
 function onState(s) {
+  if (s.endsAt === undefined) s.endsAt = s.timeLeft == null ? null : performance.now() + s.timeLeft; // no relógio deste aparelho
   if (showing) { pending = s; return; }
   if (s.result && s.result.n !== seen) {
     seen = s.result.n;
@@ -162,6 +163,20 @@ async function showResult(s) {
   if (saved || hot) onState(pending); // sem mesa (o servidor reiniciou) fica no início
 }
 socket.on('state', s => { if (!hot) onState(s); });
+socket.on('timeup', () => toast('O tempo acabou: jogou-se por ti'));
+
+// Contagem da vez: discreta até aos 10 s, depois em destaque (e com estalido, se for a tua).
+let lastSecond = -1;
+function tickClock() {
+  const el = $('#table .time');
+  if (!el || showing || !S.game) return;
+  const left = S.game.winner == null && S.endsAt != null ? Math.max(0, Math.ceil((S.endsAt - performance.now()) / 1000)) : null;
+  el.textContent = left == null ? '' : ` · ${left} s`;
+  el.parentElement.classList.toggle('low', left != null && left <= 10);
+  if (left !== lastSecond && left != null && left <= 10 && wasMyTurn) Som.play('tick');
+  lastSecond = left;
+}
+setInterval(tickClock, 250);
 
 // ---------- Modo «jogar por todos» (teste num só ecrã) ----------
 // Abre uma ligação por pirata e mostra sempre a vista do pirata da vez.
@@ -261,7 +276,7 @@ function renderTable() {
   // reação na cena: quem jogou bate as cartas na mesa
   if (g.lastPlay && g.pile > lastPile) {
     Som.play('card');
-    if (cena) cena.react(g.lastPlay.player, 'Punch');
+    if (cena) cena.react(g.lastPlay.player, 'play');
   }
   lastPile = g.pile;
   if (cena) cena.update({
@@ -315,7 +330,7 @@ function renderTable() {
     h('span', { class: 'chip big lives', 'aria-label': `${plural(lives, 'vida', 'vidas')} de 6` },
       '❤'.repeat(lives), h('span', { class: 'lost' }, '♡'.repeat(6 - lives))));
 
-  const statusEl = h('p', { class: `status ${myTurn ? 'mine' : ''}`, 'aria-live': 'polite' }, status);
+  const statusEl = h('p', { class: `status ${myTurn ? 'mine' : ''}`, 'aria-live': 'polite' }, status, h('span', { class: 'time', 'aria-hidden': 'true' }));
   const showHand = g.players[g.me].alive && g.winner == null ? hand : null;
   if (cena) { // 3D: os piratas e as cartas jogadas estão na cena; aqui só a carta da mesa, o estado e a mão
     $('#table').replaceChildren(...[
@@ -326,6 +341,7 @@ function renderTable() {
       showHand,
       actions,
     ].filter(Boolean)); // replaceChildren escreveria "null"
+    tickClock();
     return;
   }
   $('#table').replaceChildren(...[
@@ -336,6 +352,7 @@ function renderTable() {
     showHand,
     actions,
   ].filter(Boolean));
+  tickClock();
 }
 
 // Atalhos: 1–5 escolhem cartas, Enter joga, Shift direito grita MENTIROSO. Clicam nos botões, que já sabem se podem.
@@ -352,12 +369,13 @@ addEventListener('keydown', e => {
 
 // ---------- Desafio: revelar cartas e roleta ----------
 async function playResult(r) {
-  Som.play('liar');
   if (cena) { // 3D: as cartas viram-se em cima da mesa e a roleta segue na cena (não se salta)
     $('#ov').hidden = true;
-    cena.beginChallenge();
-    cena.react(r.caller, 'Punch');
-    await sleep(700);
+    cena.beginChallenge(r.caller);
+    cena.react(r.caller, 'slam');
+    await sleep(420); // a mão chega à mesa
+    Som.play('liar');
+    await sleep(500);
     await cena.reveal(
       r.cards.map(c => ({ label: CARD[c][0], icon: CARD[c][1], ok: c === r.tableCard || c === 'J', dark: c === 'J' })),
       `${nameOf(r.caller)}: «MENTIROSO!»`,
@@ -366,6 +384,7 @@ async function playResult(r) {
     await cena.roulette(r.loser, nameOf(r.loser), r.shots, r.died);
     return;
   }
+  Som.play('liar');
   await new Promise(done => { overlay2D(r, done).then(done, done); });
 }
 
