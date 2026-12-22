@@ -94,6 +94,41 @@ test('o risco sobe: com a bala na 6.ª câmara aguenta 5 derrotas', () => {
   assert.equal(g.winner, 0);
 });
 
+test('ausente: passa a vez e a última jogada continua por desafiar', () => {
+  const g = rigged([['Q', 'K'], ['K', 'K'], ['A', 'A']]);
+  G.play(g, 'p0', [0]);
+  G.skip(g);
+  assert.equal(g.turn, 2); assert.equal(g.round, 1);
+  assert.equal(G.callLiar(g, 'p2').accused, 0);
+});
+
+test('ausente: ninguém se desafia a si próprio nem fica preso, começa ronda nova', () => {
+  const two = rigged([['K', 'K'], ['K', 'K']]);
+  G.play(two, 'p0', [0]);
+  G.skip(two); // voltaria a p0, que fez a última jogada
+  assert.equal(two.round, 2); assert.equal(two.turn, 0); assert.equal(two.lastPlay, null);
+
+  const must = rigged([['K'], ['K', 'K'], []]);
+  G.play(must, 'p0', [0]);
+  assert.equal(G.view(must, 'p1').mustCall, true);
+  G.skip(must); // só p1 tinha cartas
+  assert.equal(must.round, 2); assert.equal(must.turn, 2);
+});
+
+test('desistir: elimina, recomeça a ronda e o último que fica ganha', () => {
+  const g = rigged([['K', 'K'], ['K', 'K'], ['A', 'A']]);
+  G.play(g, 'p0', [0]);
+  G.quit(g, 'p0'); // não é a vez dele
+  assert.equal(g.turn, 1); assert.equal(g.round, 2); assert.equal(g.lastPlay, null);
+  assert.equal(g.players[0].hand.length, 0);
+  G.quit(g, 'p0'); // repetido não faz nada
+  assert.equal(g.round, 2);
+  G.quit(g, 'p1'); // era a vez dele
+  assert.equal(g.winner, 2);
+  G.quit(g, 'p2');
+  assert.equal(g.winner, 2);
+});
+
 test('view só mostra a minha mão e nunca as balas', () => {
   const g = G.newGame(['a', 'b', 'c']);
   const v = G.view(g, 'b');

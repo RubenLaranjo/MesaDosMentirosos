@@ -96,6 +96,29 @@ function callLiar(g, id) {
   return result;
 }
 
+// Passa a vez de quem está ausente. Se não sobra ninguém que possa desafiar a última jogada, dá cartas de novo.
+function skip(g) {
+  if (g.winner != null) return;
+  const next = nextIndex(g, g.turn, p => p.alive && p.hand.length > 0);
+  if (next === g.turn || (g.lastPlay && next === g.lastPlay.player)) startRound(g, nextIndex(g, g.turn, p => p.alive));
+  else g.turn = next;
+}
+
+// Desistir: fica eliminado e a ronda recomeça com cartas novas para os que ficam.
+function quit(g, id) {
+  const i = indexOf(g, id);
+  if (i < 0 || g.winner != null || !g.players[i].alive) return;
+  g.players[i].alive = false;
+  g.players[i].hand = [];
+  const alive = g.players.filter(p => p.alive);
+  if (alive.length === 1) {
+    g.winner = indexOf(g, alive[0].id);
+    g.lastPlay = null;
+  } else {
+    startRound(g, i === g.turn ? nextIndex(g, i, p => p.alive) : g.turn);
+  }
+}
+
 // O que um jogador pode ver: só a sua mão; nunca as mãos alheias nem as balas.
 function view(g, id) {
   const me = indexOf(g, id);
@@ -108,4 +131,4 @@ function view(g, id) {
   };
 }
 
-module.exports = { RANKS, JOKER, HAND, CHAMBERS, MIN_PLAYERS, MAX_PLAYERS, makeDeck, newGame, play, callLiar, view };
+module.exports = { RANKS, JOKER, HAND, CHAMBERS, MIN_PLAYERS, MAX_PLAYERS, makeDeck, newGame, play, callLiar, skip, quit, view };

@@ -8,7 +8,7 @@ export const PIRATE_NAMES = ['Capitão', 'Henry', 'Anne', 'Mako', 'Sharky', 'Esq
 const TABLE_R = 1.7, SEAT_R = 2.45, TABLE_Y = 0.86, HEAD_Y = 1.55;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function createScene(canvas, hud) {
+export async function createScene(canvas, hud, sound) {
   // ---------- Renderizador, câmara e luz ----------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -43,7 +43,18 @@ export async function createScene(canvas, hud) {
   });
   for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => { drag = null; });
   const UP = new THREE.Vector3(0, 1, 0), aim = new THREE.Vector3();
-  const dying = new Set(); // vão morrer na roleta que aí vem: não se deitam antes do tiro
+  let won = -1; // vencedor: a câmara fica nele a festejar
+
+  // Pequenos movimentos (cartas a voar, fumo): fn recebe 0→1 ao longo de ms, a começar daqui a delay.
+  const tweens = new Set();
+  const tween = (ms, delay, fn, done) => tweens.add({ t0: performance.now() + delay, ms, fn, done });
+  function runTweens() {
+    for (const tw of tweens) {
+      const k = Math.max(0, Math.min(1, (performance.now() - tw.t0) / tw.ms));
+      tw.fn(k);
+      if (k === 1) { tweens.delete(tw); if (tw.done) tw.done(); }
+    }
+  }
 
   function resize() {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
@@ -67,6 +78,10 @@ export async function createScene(canvas, hud) {
       const toC = new THREE.Vector3(-me.holder.position.x, 0, -me.holder.position.z).normalize();
       desired.pos.copy(me.holder.position).addScaledVector(toC, 0.3).setY(1.62);
       desired.look.set(0, TABLE_Y, 0).addScaledVector(toC, 0.5);
+    } else if (pirates[won]) {
+      const at = pirates[won].holder.position;
+      desired.pos.copy(at).multiplyScalar(-0.15).setY(2.1);
+      desired.look.copy(at).setY(1.25);
     } else {
       const fx = portrait ? focusX : 0;
       desired.pos.copy(home.pos).setX(fx * 0.45);
@@ -88,7 +103,12 @@ export async function createScene(canvas, hud) {
   const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.4), new THREE.MeshBasicMaterial({ color: 0x111111 }));
   cord.position.set(0, 3.7, 0);
   const flashLight = new THREE.PointLight(0xfff2cc, 0, 0, 2);
-  scene.add(lamp, bulb, shade, cord, flashLight);
+  // foco em quem tem a vez
+  const spot = new THREE.SpotLight(0xffd9a0, 0, 0, 0.32, 0.7, 2);
+  const spotAt = new THREE.Vector3();
+  let spotOn = false;
+  spot.position.set(0, 4.5, 0);
+  scene.add(lamp, bulb, shade, cord, flashLight, spot, spot.target);
 
   // ---------- Sala e mesa (formas simples) ----------
   const wood = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 });
@@ -112,9 +132,24 @@ export async function createScene(canvas, hud) {
   scene.add(pileGroup);
   const backMat = new THREE.MeshStandardMaterial({ color: 0x6e1d17, roughness: 0.6 });
   const cardGeo = new THREE.BoxGeometry(0.16, 0.004, 0.23);
-  function setPile(n) {
+  // Voo em arco de a para b, a rodar.
+  function fly(mesh, a, b, ms, delay, spin, done) {
+    const ry = mesh.rotation.y;
+    mesh.position.copy(a);
+    tween(ms, delay, k => {
+      const e = 1 - (1 - k) ** 2;
+      mesh.position.lerpVectors(a, b, e);
+      mesh.position.y += Math.sin(k * Math.PI) * 0.35;
+      mesh.rotation.y = ry + (1 - e) * spin;
+    }, done);
+  }
+  const handPos = (p, r, y) => p.holder.position.clone().setLength(r).setY(y);
+
+  // from = quem jogou as cartas novas (voam da mão dele)
+  function setPile(n, from = -1) {
     n = Math.min(n, 18);
     while (pileGroup.children.length > n) pileGroup.remove(pileGroup.children.at(-1));
+    let j = 0;
     while (pileGroup.children.length < n) {
       const k = pileGroup.children.length;
       const c = new THREE.Mesh(cardGeo, backMat);
@@ -122,7 +157,19 @@ export async function createScene(canvas, hud) {
       c.rotation.y = Math.random() * Math.PI;
       c.castShadow = true;
       pileGroup.add(c);
+      if (pirates[from]) fly(c, handPos(pirates[from], 2.0, 1.25), c.position.clone(), 450, 80 * j++, 9);
     }
+  }
+
+  // Início de ronda: cinco cartas para cada pirata vivo.
+  function deal() {
+    pirates.filter(p => p.holder.visible && !p.dead).forEach((p, i) => {
+      for (let k = 0; k < 5; k++) {
+        const c = new THREE.Mesh(cardGeo, backMat);
+        scene.add(c);
+        fly(c, new THREE.Vector3(0, TABLE_Y + 0.08, 0), handPos(p, 1.55, TABLE_Y + 0.06), 400, k * 120 + i * 25, 7, () => scene.remove(c));
+      }
+    });
   }
 
   // ---------- Modelos ----------
@@ -237,16 +284,24 @@ export async function createScene(canvas, hud) {
 
   // ---------- Estado vindo do jogo ----------
   // players: [{ name, alive, cards, shots, online }], turn, pile, me (−1 = ninguém), winner
-  // fp = quem joga neste ecrã, se for a vez dele (−1 = vista da mesa toda)
-  function update({ players, turn, pile, me, winner, fp: firstPerson = -1 }) {
+  // from = quem fez a última jogada; fp = quem joga neste ecrã, se for a vez dele (−1 = vista da mesa toda)
+  function update({ players, turn, pile, from, me, winner, fp: firstPerson = -1 }) {
     setPlayers(players.length);
     fp = firstPerson;
     focusX = winner == null && pirates[turn] ? pirates[turn].holder.position.x : 0;
-    setPile(pile);
+    setPile(pile, from);
+    if ((winner ?? -1) !== won) {
+      if (pirates[won] && !pirates[won].dead) playAnim(pirates[won], 'Idle');
+      won = winner ?? -1;
+      if (pirates[won]) playAnim(pirates[won], 'Wave');
+    }
+    const lit = pirates[winner ?? turn];
+    spotOn = !!lit && fp < 0;
+    if (lit) spotAt.copy(lit.holder.position).setY(1);
     if (!busy) computeView();
     players.forEach((pl, k) => {
       const p = pirates[k];
-      if (!pl.alive && !p.dead && !dying.has(k)) lieDown(p);
+      if (!pl.alive && !p.dead) lieDown(p);
       if (pl.alive && p.dead) { p.dead = false; playAnim(p, 'Idle'); } // jogo novo
       p.label.className = ['etiqueta', k === turn && winner == null ? 'turn' : '', pl.alive ? '' : 'dead', k === me ? 'me' : '', pl.online === false ? 'off' : ''].join(' ');
       p.label.replaceChildren(
@@ -254,6 +309,7 @@ export async function createScene(canvas, hud) {
         Object.assign(document.createElement('span'), {
           textContent: pl.alive ? `🂠 ${pl.cards} · 🔫 ${pl.shots}/6` : '☠ ao fundo do mar',
         }),
+        ...(pl.says ? [Object.assign(document.createElement('span'), { className: 'diz', textContent: pl.says })] : []),
       );
     });
   }
@@ -266,11 +322,14 @@ export async function createScene(canvas, hud) {
     const dt = clock.getDelta(), t = clock.elapsedTime;
     for (const p of pirates) if (p.holder.visible) p.mixer.update(dt);
     lamp.intensity = 26 + Math.sin(t * 7) * 1.4 + Math.sin(t * 17.3) * 0.9; // candeeiro a tremeluzir
-    if (!busy) { // desliza suavemente para a vista pedida
-      camera.position.lerp(desired.pos, 0.06);
+    runTweens();
+    spot.target.position.lerp(spotAt, 1 - Math.exp(-6 * dt));
+    spot.intensity += ((spotOn ? 70 : 0) - spot.intensity) * (1 - Math.exp(-6 * dt));
+    if (!busy) { // desliza suavemente para a vista pedida, à mesma velocidade em ecrãs de 60 ou 120 Hz
+      camera.position.lerp(desired.pos, 1 - Math.exp(-3.7 * dt));
       if (turnKey) yaw = clampYaw(yaw + turnKey * 1.6 * dt);
       aim.copy(desired.look).sub(desired.pos).applyAxisAngle(UP, yaw).add(desired.pos); // para onde estás a olhar
-      look.lerp(aim, 0.15);
+      look.lerp(aim, 1 - Math.exp(-9.8 * dt));
     }
     camera.lookAt(look);
     if (shake > 0) {
@@ -322,11 +381,35 @@ export async function createScene(canvas, hud) {
   roul.append(fala, drum);
   hud.append(roul, flash);
 
+  const smokeTex = (() => {
+    const c = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(220,210,195,.8)');
+    g.addColorStop(1, 'rgba(220,210,195,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  function smoke(at) {
+    for (let k = 0; k < 10; k++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, transparent: true, depthWrite: false }));
+      const to = at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, 0.3 + Math.random() * 0.7, (Math.random() - 0.5) * 0.9));
+      scene.add(s);
+      tween(1600 + Math.random() * 900, 0, e => {
+        s.position.lerpVectors(at, to, 1 - (1 - e) ** 2);
+        s.scale.setScalar(0.1 + e * 0.8);
+        s.material.opacity = 0.7 * (1 - e);
+      }, () => { scene.remove(s); s.material.dispose(); });
+    }
+  }
+
   // k = quem perdeu; shots = gatilhos já com este (vem do servidor); died = se saiu a bala.
   async function roulette(k, name, shots, died) {
     const p = pirates[k];
-    if (died) dying.add(k);
     busy = true;
+    spotAt.copy(p.holder.position).setY(1);
+    spotOn = true;
     p.body.visible = true; // se for o teu pirata, aparece para a roleta
     roul.hidden = false;
     const head = p.holder.position.clone().setY(HEAD_Y);
@@ -341,6 +424,8 @@ export async function createScene(canvas, hud) {
     gun.lookAt(head);
     gun.visible = true;
     drum.classList.add('spin');
+    sound('spin');
+    const push = moveCamera(head.clone().addScaledVector(toCenter, 1.7).setY(1.75), head.clone().setY(1.45), 2500); // aperta o plano
     let still = false;
     (function tremble() {
       if (still) return;
@@ -348,9 +433,9 @@ export async function createScene(canvas, hud) {
       requestAnimationFrame(tremble);
     })();
     await sleep(1800);
-    still = true;
     fala.textContent = '…';
-    await sleep(700);
+    await push;
+    still = true;
 
     drum.classList.remove('spin');
     if (died) {
@@ -358,18 +443,20 @@ export async function createScene(canvas, hud) {
       flashLight.position.copy(gun.position);
       flashLight.intensity = 40;
       shake = 0.08;
+      sound('bang');
+      smoke(gun.position.clone());
       fala.textContent = `💥 BANG! ${name} foi ao fundo do mar.`;
       await sleep(60);
       flash.classList.remove('on');
       flashLight.intensity = 0;
       gun.visible = false;
       p.dead = true;
-      dying.delete(k);
       const fall = Math.min(playAnim(p, 'Death', true), 2500);
       moveCamera(camPos, head.clone().setY(0.6), fall); // a câmara segue a queda
       await sleep(fall + 900);
     } else {
       fala.textContent = `Clique… ${name} safou-se! (${shots}/6)`;
+      sound('click');
       gun.visible = false;
       react(k, 'Yes');
       await sleep(1800);
@@ -403,12 +490,13 @@ export async function createScene(canvas, hud) {
   const bigCardGeo = new THREE.BoxGeometry(0.32, 0.01, 0.46);
   const edgeMat = new THREE.MeshStandardMaterial({ color: 0xeadbb8 });
 
-  // cards = [{ label, icon, ok, dark }]; shout = quem gritou MENTIROSO; verdict = mentiu ou não
-  async function reveal(cards, shout, verdict) {
+  // cards = [{ label, icon, ok, dark }]; shout = quem gritou MENTIROSO; verdict = mentiu ou não (texto)
+  async function reveal(cards, shout, verdict, lied, caller, accused) {
     busy = true;
     roul.hidden = false;
     drum.hidden = true;
     fala.textContent = shout;
+    setPile(Math.max(0, pileGroup.children.length - cards.length)); // as desafiadas saem do monte
     const row = cards.map((cd, k) => {
       const front = new THREE.MeshBasicMaterial({ map: faceTexture(cd) }); // sem luz: o verde/vermelho não fica laranja do candeeiro
       const m = new THREE.Mesh(bigCardGeo, [edgeMat, edgeMat, front, backMat, edgeMat, edgeMat]);
@@ -416,12 +504,15 @@ export async function createScene(canvas, hud) {
       m.rotation.z = Math.PI; // virada para baixo
       m.castShadow = true;
       scene.add(m);
+      const to = m.position.clone(), centre = new THREE.Vector3(0, TABLE_Y + 0.08, -0.1);
+      tween(500, 0, e => m.position.lerpVectors(centre, to, e));
       return m;
     });
     await moveCamera(new THREE.Vector3(0, 2.3, 1.75), new THREE.Vector3(0, TABLE_Y, -0.2), 800);
     for (const m of row) { // vira uma a uma, pelo relógio (como a roleta)
       const t0 = performance.now();
       let over = false;
+      sound('flip');
       (function flip() {
         if (over) return;
         const k = Math.min(1, (performance.now() - t0) / 450);
@@ -436,6 +527,9 @@ export async function createScene(canvas, hud) {
       await sleep(250);
     }
     fala.textContent = verdict;
+    sound(lied ? 'lie' : 'truth');
+    react(lied ? caller : accused, 'Yes');
+    react(lied ? accused : caller, 'No');
     await sleep(1600);
     for (const m of row) { scene.remove(m); m.material[2].map.dispose(); m.material[2].dispose(); }
     drum.hidden = false;
@@ -445,14 +539,13 @@ export async function createScene(canvas, hud) {
   resize();
   camera.position.copy(desired.pos);
   look.copy(desired.look);
-  // Chamar logo que se sabe do desafio, antes de update(), para o morto só cair no tiro.
-  const expectDeath = k => dying.add(k);
   // Desafio: todos passam a ver a mesa toda até ao fim da roleta.
   function beginChallenge() {
     busy = true;
+    spotOn = false;
     for (const p of pirates) p.body.visible = true;
     const fx = portrait ? focusX : 0;
     moveCamera(home.pos.clone().setX(fx * 0.45), home.look.clone().setX(fx * 0.8), 700);
   }
-  return { update, react, roulette, expectDeath, beginChallenge, reveal };
+  return { update, react, deal, roulette, beginChallenge, reveal };
 }

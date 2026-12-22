@@ -9,17 +9,20 @@ let S = null;            // último estado recebido
 let sel = new Set();     // posições das cartas escolhidas
 let handKey = '';
 let seen = 0;            // último desafio já animado
-let anim = 0;            // anula animações antigas
+let anim = 0;            // anula animações antigas (mesa 2D)
+let showing = false;     // desafio a ser mostrado: o estado novo espera em pending, para não estragar a surpresa
+let pending = null;
 let saved = JSON.parse(sessionStorage.getItem('taberna') || 'null'); // por separador: cada separador é um jogador
 let hot = null;          // modo «jogar por todos»: { socks, states, timer } — uma ligação por pirata
-let lastPile = 0;
+let lastPile = 0, lastRound = 0, wasMyTurn = false, winnerShown = false;
+const TITLE = document.title;
 const PIRATAS = ['Capitão', 'Henry', 'Anne', 'Mako', 'Sharky', 'Esqueleto'];
 
 // Cena 3D: se o telemóvel não aguentar (sem WebGL), fica a mesa 2D.
 let cena = null;
 import('/cena3d.js')
-  .then(m => m.createScene($('#cena'), $('#cena-hud')))
-  .then(c => { cena = c; if (S && S.game) onState(S); })
+  .then(m => m.createScene($('#cena'), $('#cena-hud'), Som.play))
+  .then(c => { cena = c; if (S && S.game && !showing) onState(S); })
   .catch(e => console.warn('Sem 3D, fica a mesa 2D:', e));
 
 // Cria elementos; o texto entra sempre como texto (nomes de outros jogadores nunca viram HTML).
@@ -53,6 +56,28 @@ const active = () => (hot && S ? hot.socks[S.me] : socket);
 function send(ev, data) {
   active().emit(ev, data, r => { if (r && r.error) toast(r.error); });
 }
+
+// Sair de vez. Recarregar a página fecha as ligações (também as do modo «jogar por todos») e volta ao início.
+function leaveTable() {
+  const g = S.game;
+  const playing = g && g.winner == null && (hot || g.players[g.me].alive);
+  if (playing && !confirm('Sair da mesa? Desistes da partida e não podes voltar.')) return;
+  const done = () => { sessionStorage.removeItem('taberna'); location.reload(); };
+  if (hot) done();
+  else socket.timeout(2000).emit('quit', {}, done);
+}
+const leaveButton = () => h('button', { class: 'btn alt small leave', onclick: leaveTable, 'aria-label': 'Sair da mesa' }, 'Sair');
+
+const soundLabel = () => (Som.muted ? '🔇' : '🔊');
+const soundButton = () => h('button', {
+  class: 'btn alt small som', 'aria-label': 'Som', 'aria-pressed': String(!Som.muted),
+  onclick: e => {
+    Som.toggle();
+    e.currentTarget.textContent = soundLabel();
+    e.currentTarget.setAttribute('aria-pressed', String(!Som.muted));
+  },
+}, soundLabel());
+$('#home').append(soundButton());
 
 const nameOf = i => S.seats[i].name;
 
@@ -104,14 +129,37 @@ socket.on('connect', () => {
 socket.on('disconnect', () => toast('Ligação perdida… a tentar voltar'));
 
 function onState(s) {
+  if (showing) { pending = s; return; }
+  if (s.result && s.result.n !== seen) {
+    seen = s.result.n;
+    if (S && S.game && s.game) { showResult(s); return; } // quem acabou de entrar não vê o desafio antigo
+  }
   S = s;
   document.body.classList.toggle('mesa3d', !!(S.game && cena));
-  if (!S.game) { renderLobby(); show('lobby'); return; }
-  const fresh = S.result && S.result.n !== seen;
-  if (fresh) { seen = S.result.n; if (cena && S.result.died) cena.expectDeath(S.result.loser); }
+  if (!S.game) {
+    lastPile = lastRound = 0;
+    wasMyTurn = winnerShown = false;
+    document.title = TITLE;
+    renderLobby();
+    show('lobby');
+    return;
+  }
   renderTable();
   show('table');
-  if (fresh) playResult(S.result);
+}
+
+// Mostra o desafio sobre a mesa antiga; só no fim aparece o estado novo (vidas, cartas, vencedor).
+async function showResult(s) {
+  showing = true;
+  pending = s;
+  wasMyTurn = false;
+  document.title = TITLE;
+  document.body.classList.add('desafio');
+  try { await playResult(s.result); }
+  catch (e) { console.error(e); }
+  showing = false;
+  document.body.classList.remove('desafio');
+  if (saved || hot) onState(pending); // sem mesa (o servidor reiniciou) fica no início
 }
 socket.on('state', s => { if (!hot) onState(s); });
 
@@ -158,6 +206,7 @@ function renderLobby() {
         ? h('button', { class: 'btn', disabled: online < 2, onclick: () => send('start') },
           online < 2 ? 'À espera de mais piratas…' : `Começar (${online} jogadores)`)
         : h('p', { class: 'wait' }, 'À espera que o anfitrião comece…'),
+      h('div', { class: 'row' }, leaveButton(), soundButton()),
     ),
     rulesBox(),
   );
@@ -183,6 +232,15 @@ function renderTable() {
 
   const myTurn = g.turn === g.me && g.winner == null && g.players[g.me].alive;
   const [tableName, tableIcon] = CARD[g.tableCard];
+  const rankName = n => (n === 1 ? tableName : { Rei: 'Reis', Rainha: 'Rainhas', Ás: 'Ases' }[tableName]);
+  const newRound = g.round !== lastRound;
+  lastRound = g.round;
+
+  if (myTurn && !wasMyTurn) { Som.play('turn'); if (navigator.vibrate) navigator.vibrate(80); }
+  wasMyTurn = myTurn;
+  document.title = myTurn ? '▶ É a tua vez!' : TITLE;
+  if (g.winner != null && !winnerShown) Som.play(hot || g.winner === g.me ? 'win' : 'lose');
+  winnerShown = g.winner != null;
 
   const players = h('ul', { class: 'players' }, g.players.map((p, i) => h('li', {
     class: [i === g.turn && g.winner == null ? 'turn' : '', p.alive ? '' : 'dead', i === g.me ? 'me' : '',
@@ -198,15 +256,22 @@ function renderTable() {
   if (g.winner != null) status = g.winner === g.me ? '🏆 Ganhaste! És o último pirata de pé.' : `🏆 ${nameOf(g.winner)} é o último pirata de pé.`;
   else if (!g.players[g.me].alive) status = 'Foste ao fundo do mar. Fica a ver o resto da partida.';
   else if (myTurn) status = 'Agora é a tua vez';
-  else status = `Vez de ${nameOf(g.turn)}`;
+  else status = `Vez de ${nameOf(g.turn)}${S.seats[g.turn].online ? '' : ' (saiu, vai passar a vez)'}`;
 
   // reação na cena: quem jogou bate as cartas na mesa
-  if (cena && g.lastPlay && g.pile > lastPile) cena.react(g.lastPlay.player, 'Punch');
+  if (g.lastPlay && g.pile > lastPile) {
+    Som.play('card');
+    if (cena) cena.react(g.lastPlay.player, 'Punch');
+  }
   lastPile = g.pile;
   if (cena) cena.update({
-    players: g.players.map((p, i) => ({ ...p, name: nameOf(i), online: S.seats[i].online })),
-    turn: g.turn, pile: g.pile, me: hot ? -1 : g.me, winner: g.winner, fp: myTurn ? g.me : -1,
+    players: g.players.map((p, i) => ({ ...p, name: nameOf(i), online: S.seats[i].online,
+      says: g.lastPlay && g.lastPlay.player === i ? `«${g.lastPlay.count} ${rankName(g.lastPlay.count)}!»` : '',
+    })),
+    turn: g.turn, pile: g.pile, from: g.lastPlay ? g.lastPlay.player : -1,
+    me: hot ? -1 : g.me, winner: g.winner, fp: myTurn ? g.me : -1,
   });
+  if (newRound && g.winner == null) { Som.play('deal'); if (cena) cena.deal(); }
 
   const center = h('div', { class: 'felt' },
     h('div', { class: 'tablecard' }, h('small', {}, 'Carta da mesa'), card(g.tableCard, 'big')),
@@ -217,8 +282,8 @@ function renderTable() {
         : `Ronda ${g.round}. Ninguém jogou ainda.`)),
   );
 
-  const hand = h('div', { class: 'hand' }, g.hand.map((c, k) => h('button', {
-    class: `card c-${c} ${sel.has(k) ? 'sel' : ''}`,
+  const hand = h('div', { class: `hand ${newRound ? 'deal' : ''}` }, g.hand.map((c, k) => h('button', {
+    class: `card c-${c} ${sel.has(k) ? 'sel' : ''}`, style: `--k:${k}`,
     'aria-pressed': sel.has(k) ? 'true' : 'false',
     'aria-label': CARD[c][0],
     disabled: !myTurn || g.mustCall,
@@ -226,6 +291,7 @@ function renderTable() {
       if (sel.has(k)) sel.delete(k);
       else if (sel.size < 3) sel.add(k);
       else toast('No máximo 3 cartas');
+      Som.play('pick');
       renderTable();
     },
   }, h('kbd', {}, String(k + 1)), h('b', {}, CARD[c][1]), h('small', {}, CARD[c][0]))));
@@ -237,14 +303,15 @@ function renderTable() {
         class: 'btn', disabled: !myTurn || g.mustCall || sel.size === 0,
         onclick: () => send('play', { picks: [...sel] }),
       }, sel.size ? `Jogar ${plural(sel.size, 'carta', 'cartas')}` : 'Jogar', h('kbd', {}, 'Enter')),
-      h('button', { class: 'btn liar', disabled: !myTurn || !g.lastPlay, onclick: () => send('liar') }, 'MENTIROSO!', h('kbd', {}, 'Shift dir.')),
+      h('button', { class: `btn liar ${myTurn && g.mustCall ? 'must' : ''}`, disabled: !myTurn || !g.lastPlay, onclick: () => send('liar') }, myTurn && g.mustCall ? 'Tens de desafiar!' : 'MENTIROSO!', h('kbd', {}, 'Shift dir.')),
     );
 
   // Cantos: à esquerda a carta da mesa, à direita as vidas (gatilhos que faltam; a bala continua aleatória).
   const lives = g.players[g.me].alive ? 6 - g.players[g.me].shots : 0;
   const top = h('header', { class: 'top' },
-    h('span', { class: 'chip big' }, h('b', {}, `${tableIcon} Mesa de ${tableName === 'Rei' ? 'Reis' : tableName === 'Rainha' ? 'Rainhas' : 'Ases'}`)),
-    h('span', { class: 'meta' }, `Mesa ${S.code} · Ronda ${g.round}`),
+    h('span', { class: 'chip big' }, h('b', {}, `${tableIcon} Mesa de ${rankName(2)}`)),
+    h('div', { class: 'mid' }, h('span', { class: 'meta' }, `Mesa ${S.code} · Ronda ${g.round}`),
+      h('div', { class: 'row' }, leaveButton(), soundButton())),
     h('span', { class: 'chip big lives', 'aria-label': `${plural(lives, 'vida', 'vidas')} de 6` },
       '❤'.repeat(lives), h('span', { class: 'lost' }, '♡'.repeat(6 - lives))));
 
@@ -273,10 +340,10 @@ function renderTable() {
 
 // Atalhos: 1–5 escolhem cartas, Enter joga, Shift direito grita MENTIROSO. Clicam nos botões, que já sabem se podem.
 addEventListener('keydown', e => {
-  if ($('#table').hidden || !$('#ov').hidden || e.target.tagName === 'INPUT') return;
+  if (showing || $('#table').hidden || !$('#ov').hidden || e.target.tagName === 'INPUT') return;
   let b = null;
   if (/^(Digit|Numpad)[1-5]$/.test(e.code)) b = $(`#table .hand button:nth-child(${e.code.slice(-1)})`);
-  else if (e.key === 'Enter') b = $('#table .actions .btn:not(.liar)');
+  else if (e.key === 'Enter' && !e.target.closest('.top')) b = $('#table .actions .btn:not(.liar)');
   else if (e.code === 'ShiftRight') b = $('#table .btn.liar');
   if (!b) return;
   e.preventDefault(); // o Enter num botão com foco não clica duas vezes
@@ -285,7 +352,7 @@ addEventListener('keydown', e => {
 
 // ---------- Desafio: revelar cartas e roleta ----------
 async function playResult(r) {
-  const id = ++anim;
+  Som.play('liar');
   if (cena) { // 3D: as cartas viram-se em cima da mesa e a roleta segue na cena (não se salta)
     $('#ov').hidden = true;
     cena.beginChallenge();
@@ -294,10 +361,17 @@ async function playResult(r) {
     await cena.reveal(
       r.cards.map(c => ({ label: CARD[c][0], icon: CARD[c][1], ok: c === r.tableCard || c === 'J', dark: c === 'J' })),
       `${nameOf(r.caller)}: «MENTIROSO!»`,
-      r.lied ? `${nameOf(r.accused)} mentiu!` : `${nameOf(r.accused)} disse a verdade!`);
+      r.lied ? `${nameOf(r.accused)} mentiu!` : `${nameOf(r.accused)} disse a verdade!`,
+      r.lied, r.caller, r.accused);
     await cena.roulette(r.loser, nameOf(r.loser), r.shots, r.died);
     return;
   }
+  await new Promise(done => { overlay2D(r, done).then(done, done); });
+}
+
+// Mesa 2D: janela por cima; «Continuar» salta o resto (skip).
+async function overlay2D(r, skip) {
+  const id = ++anim;
   const ov = $('#ov');
   const live = () => id === anim;
   const close = () => { if (live()) ov.hidden = true; };
@@ -309,7 +383,7 @@ async function playResult(r) {
     h('div', { class: 'cyl' }, Array.from({ length: 6 }, (_, k) => h('span', { class: 'ch', style: `--k:${k}` }))),
     h('p', { class: 'odds' }, `Risco: 1 em ${7 - r.shots}`));
   const bang = h('p', { class: 'bang' });
-  const btn = h('button', { class: 'btn small', onclick: () => { anim++; ov.hidden = true; } }, 'Continuar');
+  const btn = h('button', { class: 'btn small', onclick: () => { anim++; ov.hidden = true; skip(); } }, 'Continuar');
 
   ov.replaceChildren(h('div', { class: 'panel ovbox' },
     h('h2', {}, `${nameOf(r.caller)}: “MENTIROSO!”`),
@@ -318,18 +392,21 @@ async function playResult(r) {
   ov.hidden = false;
 
   await sleep(700);
-  for (const c of cards) { if (!live()) return; c.classList.add('open'); await sleep(350); }
+  for (const c of cards) { if (!live()) return; Som.play('flip'); c.classList.add('open'); await sleep(350); }
   await sleep(400);
   if (!live()) return;
   verdict.textContent = r.lied ? `${nameOf(r.accused)} mentiu!` : `${nameOf(r.accused)} disse a verdade!`;
+  Som.play(r.lied ? 'lie' : 'truth');
   verdict.className = `verdict ${r.lied ? 'bad' : 'ok'}`;
   await sleep(1200);
   if (!live()) return;
   roulette.hidden = false;
+  Som.play('spin');
   roulette.querySelector('.cyl').classList.add('spin');
   await sleep(1800);
   if (!live()) return;
   roulette.querySelector('.cyl').classList.remove('spin');
+  Som.play(r.died ? 'bang' : 'click');
   bang.textContent = r.died ? `💥 BANG! ${nameOf(r.loser)} foi ao fundo do mar.` : `Clique… ${nameOf(r.loser)} safou-se (${r.shots}/6).`;
   bang.className = `bang ${r.died ? 'dead' : 'safe'}`;
   if (r.died) ov.querySelector('.ovbox').classList.add('shake');

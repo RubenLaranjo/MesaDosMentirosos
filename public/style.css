@@ -72,6 +72,16 @@ input {
 .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
 .top .big { font-size: 1.15rem; }
 .top .meta { font-size: .75rem; opacity: .5; text-align: center; }
+.top .mid { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.top .mid .btn { margin: 0; padding: 4px 10px; font-size: .75rem; }
+.row { display: flex; gap: 6px; justify-content: center; }
+#home > .som { display: block; margin: 0 auto; }
+/* durante o desafio não se joga: a mão e os botões voltam com o resultado */
+body.desafio #table :is(.hand, .actions, .status) { visibility: hidden; }
+.hand.deal .card { animation: deal .35s backwards; animation-delay: calc(var(--k) * 70ms); }
+@keyframes deal { from { transform: translateY(-60vh) rotate(-25deg); opacity: 0; } }
+.btn.must { animation: must 1s infinite alternate; }
+@keyframes must { to { box-shadow: 0 0 18px 4px #ff6a5c; } }
 .top .lives { color: #e0453a; letter-spacing: 1px; white-space: nowrap; }
 .top .lives .lost { opacity: .4; }
 .players { list-style: none; padding: 0; margin: 8px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
@@ -187,6 +197,7 @@ select { width: 100%; font: inherit; font-size: 1.05rem; padding: 8px; border: 2
   position: absolute; left: 0; top: 0; padding: 3px 8px; border-radius: 6px; white-space: nowrap; text-align: center;
   background: rgba(10, 5, 2, .72); border: 2px solid transparent; font-size: .8rem; line-height: 1.25;
 }
+.etiqueta .diz { display: block; color: var(--gold); font-weight: bold; }
 .etiqueta b { display: block; font-size: .9rem; }
 .etiqueta.turn { border-color: var(--gold); box-shadow: 0 0 12px rgba(224, 178, 82, .7); }
 .etiqueta.turn b::before { content: '▶ '; color: var(--gold); }
@@ -201,7 +212,7 @@ select { width: 100%; font: inherit; font-size: 1.05rem; padding: 8px; border: 2
 .flash.on { opacity: .9; transition: none; }
 /* na mesa 3D o cabeçalho vai aos cantos do ecrã */
 body.mesa3d .top { position: fixed; top: 0; left: 0; right: 0; padding: max(10px, env(safe-area-inset-top)) 14px 0; z-index: 3; }
-body.mesa3d .status { margin-top: 44px; }
+body.mesa3d .status { margin-top: 64px; }
 /* atalhos de teclado: número no canto da carta, tecla nos botões; escondidos em ecrãs de toque */
 .card { position: relative; }
 .hand .card kbd { position: absolute; top: 3px; left: 5px; font: bold .7rem sans-serif; opacity: .6; }

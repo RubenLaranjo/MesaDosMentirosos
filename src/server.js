@@ -14,6 +14,8 @@ const TYPES = {
   '.js': 'text/javascript; charset=utf-8', '.glb': 'model/gltf-binary',
 };
 const EMPTY_ROOM_MS = 10 * 60 * 1000;
+const AWAY_MS = 30 * 1000;    // tempo para voltar antes de perder a vez
+const MIN_SKIP_MS = 3 * 1000; // quem já está fora há mais tempo passa a vez ao fim disto
 
 function notFound(res) { res.writeHead(404); res.end('Não encontrado'); }
 
@@ -34,7 +36,7 @@ const server = http.createServer((req, res) => {
 });
 const io = new Server(server);
 
-const rooms = new Map(); // código -> { code, seats: [{ token, name, socket }], game, result, n, timer }
+const rooms = new Map(); // código -> { code, seats: [{ token, name, socket, leftAt }], game, result, n, timer, skipTimer }
 
 function newCode() {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -52,7 +54,17 @@ function cleanName(name) {
 
 const hostIndex = room => room.seats.findIndex(s => s.socket);
 
+// Se quem tem a vez está ausente, passa-lhe a vez (só com algum jogador vivo ligado, senão ninguém joga).
+function armSkip(room) {
+  clearTimeout(room.skipTimer);
+  const g = room.game;
+  if (!g || g.winner != null || room.seats[g.turn].socket || !g.players.some((p, i) => p.alive && room.seats[i].socket)) return;
+  const wait = Math.max(MIN_SKIP_MS, room.seats[g.turn].leftAt + AWAY_MS - Date.now());
+  room.skipTimer = setTimeout(() => { G.skip(g); send(room); }, wait);
+}
+
 function send(room) {
+  armSkip(room);
   const host = hostIndex(room);
   room.seats.forEach((s, i) => {
     if (!s.socket) return;
@@ -63,6 +75,12 @@ function send(room) {
       result: room.result,
     });
   });
+}
+
+function emptyCheck(room) {
+  if (hostIndex(room) >= 0) return;
+  clearTimeout(room.timer);
+  room.timer = setTimeout(() => { if (hostIndex(room) < 0) rooms.delete(room.code); }, EMPTY_ROOM_MS);
 }
 
 io.on('connection', socket => {
@@ -114,10 +132,8 @@ io.on('connection', socket => {
     socket.data = {};
     if (!seat || seat.socket !== socket.id) return;
     seat.socket = null;
-    if (hostIndex(room) < 0) {
-      clearTimeout(room.timer);
-      room.timer = setTimeout(() => { if (hostIndex(room) < 0) rooms.delete(room.code); }, EMPTY_ROOM_MS);
-    }
+    seat.leftAt = Date.now();
+    emptyCheck(room);
     send(room);
   }
 
@@ -138,6 +154,18 @@ io.on('connection', socket => {
     const room = rooms.get(String(code || ''));
     if (!room || !room.seats.some(s => s.token === token)) throw new Error('Essa mesa já não existe');
     return sit(room, token);
+  });
+
+  // Sair de vez: a meio do jogo desiste (o lugar fica até ao fim da partida); na sala de espera liberta o lugar.
+  on('quit', () => {
+    const { room, seat } = mine();
+    if (room.game) G.quit(room.game, seat.token);
+    else room.seats = room.seats.filter(s => s !== seat);
+    seat.socket = null;
+    seat.leftAt = Date.now();
+    socket.data = {};
+    emptyCheck(room);
+    send(room);
   });
 
   on('start', () => {
